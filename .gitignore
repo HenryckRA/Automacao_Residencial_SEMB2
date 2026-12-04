@@ -10,3 +10,6 @@ flows_cred.json
 
 # Cópias soltas geradas durante o desenvolvimento
 Claude outputs/
+
+# Guia pessoal de execucao (nao vai para o GitHub)
+COMO_RODAR.md
