@@ -1,0 +1,538 @@
+[
+  {
+    "id": "tab_nuvem",
+    "type": "tab",
+    "label": "NUVEM (base)",
+    "disabled": false,
+    "info": "Junta os ultimos valores do MQTT em UM registro a cada 15 s e entrega pronto para o banco na nuvem."
+  },
+  {
+    "id": "broker_nuvem",
+    "type": "mqtt-broker",
+    "name": "Mosquitto local (nuvem)",
+    "broker": "localhost",
+    "port": "1883",
+    "clientid": "",
+    "autoConnect": true,
+    "usetls": false,
+    "protocolVersion": "4",
+    "keepalive": "60",
+    "cleansession": true,
+    "autoUnsubscribe": true,
+    "birthTopic": "",
+    "birthQos": "0",
+    "birthRetain": "false",
+    "birthPayload": "",
+    "birthMsg": {},
+    "closeTopic": "",
+    "closeQos": "0",
+    "closeRetain": "false",
+    "closePayload": "",
+    "closeMsg": {},
+    "willTopic": "",
+    "willQos": "0",
+    "willRetain": "false",
+    "willPayload": "",
+    "willMsg": {},
+    "userProps": "",
+    "sessionExpiry": ""
+  },
+  {
+    "id": "c_n1",
+    "type": "comment",
+    "z": "tab_nuvem",
+    "name": "LEIA: de onde vem o registro e onde ligar o banco",
+    "info": "1) Os nos MQTT escutam semb2/sala/# e guardam o ultimo valor de cada topico (contexto do fluxo). 2) A cada 15 s o no 'monta registro' junta tudo em msg.payload (objeto) - so envia se o ESP32 estiver online e com dados. 3) Saidas prontas: [debug], [ThingSpeak] (desativada) e [formato MongoDB] (ligue la o no 'mongodb4'). Chaves e senhas NUNCA vao no JSON do repositorio: configure so no editor (ficam no flows_cred.json, que esta no .gitignore).",
+    "x": 380,
+    "y": 40,
+    "wires": []
+  },
+  {
+    "id": "n_in",
+    "type": "mqtt in",
+    "z": "tab_nuvem",
+    "name": "tudo de semb2/sala",
+    "topic": "semb2/sala/#",
+    "qos": "0",
+    "datatype": "auto-detect",
+    "broker": "broker_nuvem",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "inputs": 0,
+    "x": 150,
+    "y": 140,
+    "wires": [
+      [
+        "n_guarda"
+      ]
+    ]
+  },
+  {
+    "id": "n_guarda",
+    "type": "function",
+    "z": "tab_nuvem",
+    "name": "guarda ultimo valor",
+    "func": "\n// topico 'semb2/sala/luz/estado' vira chave 'luz/estado'\nconst chave = msg.topic.replace('semb2/sala/', '');\nconst u = flow.get('ultimo') || {};\nu[chave] = String(msg.payload);\nu['_recebido_' + chave] = Date.now();\nflow.set('ultimo', u);\nreturn null;\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 400,
+    "y": 140,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "n_tick",
+    "type": "inject",
+    "z": "tab_nuvem",
+    "name": "a cada 15 s",
+    "props": [
+      {
+        "p": "payload"
+      },
+      {
+        "p": "topic",
+        "vt": "str"
+      }
+    ],
+    "repeat": "15",
+    "crontab": "",
+    "once": false,
+    "onceDelay": 0.5,
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 140,
+    "y": 240,
+    "wires": [
+      [
+        "n_monta"
+      ]
+    ]
+  },
+  {
+    "id": "n_monta",
+    "type": "function",
+    "z": "tab_nuvem",
+    "name": "monta registro",
+    "func": "\nconst u = flow.get('ultimo') || {};\n// so grava se o ESP32 estiver online e a temperatura chegou nos ultimos 20 s\nconst fresco = u['_recebido_temperatura'] && (Date.now() - u['_recebido_temperatura']) < 20000;\nif (u['status'] !== 'online' || !fresco) { node.status({ fill: 'grey', shape: 'ring', text: 'sem dados novos' }); return null; }\nconst num = (k) => (u[k] === undefined ? null : Number(u[k]));\nmsg.payload = {\n    ts: new Date().toISOString(),\n    temperatura: num('temperatura'),     // graus C\n    pressao: num('pressao'),             // hPa\n    luminosidade: num('luminosidade'),   // 0 a 4095 (LDR)\n    distancia: num('distancia'),         // cm\n    presenca: u['presenca'] === 'ON',\n    luz: u['luz/estado'] === 'ON',\n    ventilador: u['ventilador/estado'] === 'ON',\n    modo: u['modo/estado'] || null       // AUTO ou MANUAL\n};\nnode.status({ fill: 'green', shape: 'dot', text: 'registro ' + msg.payload.ts.substr(11, 8) });\nreturn msg;\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 380,
+    "y": 240,
+    "wires": [
+      [
+        "n_dbg",
+        "n_ts",
+        "n_mongo"
+      ]
+    ]
+  },
+  {
+    "id": "n_dbg",
+    "type": "debug",
+    "z": "tab_nuvem",
+    "name": "registro pronto",
+    "active": true,
+    "tosidebar": true,
+    "console": true,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "statusVal": "",
+    "statusType": "auto",
+    "x": 640,
+    "y": 200,
+    "wires": []
+  },
+  {
+    "id": "n_ts",
+    "type": "function",
+    "z": "tab_nuvem",
+    "name": "ThingSpeak: campos 1 a 8",
+    "func": "\n// Antes de iniciar o Node-RED:  $env:THINGSPEAK_KEY=\"SUA_WRITE_API_KEY\"  (PowerShell)\n// Mapa dos campos (configure o mesmo no canal do ThingSpeak, nesta ordem):\n// field1 temperatura | field2 pressao | field3 luminosidade | field4 distancia\n// field5 presenca (0/1) | field6 luz (0/1) | field7 ventilador (0/1) | field8 modo (0=AUTO, 1=MANUAL)\nconst r = msg.payload;\nmsg.headers = { 'Content-Type': 'application/json' };\nmsg.payload = {\n    api_key: env.get('THINGSPEAK_KEY'),   // chave vem de variavel de ambiente (nao fica no JSON)\n    field1: r.temperatura, field2: r.pressao, field3: r.luminosidade, field4: r.distancia,\n    field5: r.presenca ? 1 : 0, field6: r.luz ? 1 : 0, field7: r.ventilador ? 1 : 0, field8: r.modo === 'MANUAL' ? 1 : 0\n};\nreturn msg;\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 650,
+    "y": 280,
+    "wires": [
+      [
+        "n_http"
+      ]
+    ],
+    "d": true
+  },
+  {
+    "id": "n_http",
+    "type": "http request",
+    "z": "tab_nuvem",
+    "name": "POST ThingSpeak (DESATIVADO)",
+    "method": "POST",
+    "ret": "txt",
+    "paytoqs": "ignore",
+    "url": "https://api.thingspeak.com/update.json",
+    "tls": "",
+    "persist": false,
+    "proxy": "",
+    "insecureHTTPParser": false,
+    "authType": "",
+    "senderr": false,
+    "headers": [],
+    "x": 900,
+    "y": 280,
+    "wires": [
+      [
+        "n_dbg2"
+      ]
+    ],
+    "d": true
+  },
+  {
+    "id": "n_dbg2",
+    "type": "debug",
+    "z": "tab_nuvem",
+    "name": "resposta ThingSpeak (0 = falhou)",
+    "active": true,
+    "tosidebar": true,
+    "console": true,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "statusVal": "",
+    "statusType": "auto",
+    "x": 1150,
+    "y": 280,
+    "wires": [],
+    "d": true
+  },
+  {
+    "id": "n_mongo",
+    "type": "function",
+    "z": "tab_nuvem",
+    "name": "formato MongoDB: [registro]",
+    "func": "\n// O no mongodb4 (operacao insertOne) espera os argumentos num array: [documento]\n// ts vira Date (tipo data do MongoDB), melhor para ordenar e filtrar por periodo.\nconst doc = Object.assign({}, msg.payload, { ts: new Date(msg.payload.ts) });\nmsg.payload = [doc];\nreturn msg;\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 660,
+    "y": 360,
+    "wires": [
+      [
+        "n_mongo_ins"
+      ]
+    ]
+  },
+  {
+    "id": "c_n2",
+    "type": "comment",
+    "z": "tab_nuvem",
+    "name": "MongoDB: a URI vem da variavel de ambiente MONGODB_URI",
+    "info": "A string de conexao do Atlas NAO fica neste JSON. O no de configuracao 'MongoDB Atlas' tem no campo URI apenas ${MONGODB_URI}; o Node-RED troca pelo valor da variavel de ambiente ao iniciar.\n\nPowerShell, antes de iniciar:\n$env:MONGODB_URI=\"<string do Atlas em Connect > Drivers, com a senha no lugar de <db_password>>\"\nnode-red\n\nNAO cole a URI no editor: ela iria para o JSON exportado.",
+    "x": 1010,
+    "y": 300,
+    "wires": []
+  },
+  {
+    "id": "mongo_atlas",
+    "type": "mongodb4-client",
+    "name": "MongoDB Atlas (URI = env MONGODB_URI)",
+    "protocol": "mongodb+srv",
+    "hostname": "",
+    "port": "",
+    "dbName": "semb2",
+    "appName": "semb2-nodered",
+    "authSource": "",
+    "authMechanism": "DEFAULT",
+    "tls": false,
+    "tlsCAFile": "",
+    "tlsCertificateKeyFile": "",
+    "tlsInsecure": false,
+    "connectTimeoutMS": "30000",
+    "socketTimeoutMS": "0",
+    "minPoolSize": "0",
+    "maxPoolSize": "10",
+    "maxIdleTimeMS": "0",
+    "uri": "${MONGODB_URI}",
+    "advanced": "{}",
+    "uriTabActive": "tab-uri-advanced"
+  },
+  {
+    "id": "n_mongo_ins",
+    "type": "mongodb4",
+    "z": "tab_nuvem",
+    "name": "grava no Atlas (insertOne)",
+    "clientNode": "mongo_atlas",
+    "mode": "collection",
+    "collection": "leituras",
+    "operation": "insertOne",
+    "output": "toArray",
+    "maxTimeMS": "0",
+    "handleDocId": false,
+    "x": 920,
+    "y": 360,
+    "wires": [
+      [
+        "n_mongo_ok"
+      ]
+    ]
+  },
+  {
+    "id": "n_mongo_ok",
+    "type": "function",
+    "z": "tab_nuvem",
+    "name": "status da gravacao",
+    "func": "\n// resposta do insertOne: { acknowledged: true, insertedId: ... }\nconst ok = msg.payload && msg.payload.acknowledged;\nconst n = (context.get('n') || 0) + (ok ? 1 : 0);\ncontext.set('n', n);\nnode.status(ok ? { fill: 'green', shape: 'dot', text: n + ' gravados, ultimo ' + new Date().toLocaleTimeString() }\n               : { fill: 'red', shape: 'ring', text: 'resposta inesperada' });\nreturn msg;\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1140,
+    "y": 360,
+    "wires": [
+      [
+        "n_mongo_dbg"
+      ]
+    ]
+  },
+  {
+    "id": "n_mongo_dbg",
+    "type": "debug",
+    "z": "tab_nuvem",
+    "name": "resposta MongoDB (insertedId)",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "statusVal": "",
+    "statusType": "auto",
+    "x": 1380,
+    "y": 360,
+    "wires": []
+  },
+  {
+    "id": "n_mongo_catch",
+    "type": "catch",
+    "z": "tab_nuvem",
+    "name": "erros do MongoDB",
+    "scope": [
+      "n_mongo_ins",
+      "n_mongo_le"
+    ],
+    "uncaught": false,
+    "x": 680,
+    "y": 420,
+    "wires": [
+      [
+        "n_mongo_err"
+      ]
+    ]
+  },
+  {
+    "id": "n_mongo_err",
+    "type": "debug",
+    "z": "tab_nuvem",
+    "name": "ERRO MongoDB",
+    "active": true,
+    "tosidebar": true,
+    "console": true,
+    "tostatus": true,
+    "complete": "error.message",
+    "targetType": "msg",
+    "statusVal": "error.message",
+    "statusType": "msg",
+    "x": 900,
+    "y": 420,
+    "wires": []
+  },
+  {
+    "id": "c_n3",
+    "type": "comment",
+    "z": "tab_nuvem",
+    "name": "OPCIONAL: le os ultimos 60 registros do Atlas e desenha no painel",
+    "info": "A cada 30 s faz find na colecao 'leituras' (ordenado por ts, ultimos 60 = cerca de 15 min) e substitui o grafico 'Temperatura (lida do MongoDB)' no painel /dashboard/sala. Precisa do flow_semb2.json importado (usa a pagina 'Sala').",
+    "x": 290,
+    "y": 500,
+    "wires": []
+  },
+  {
+    "id": "n_le_tick",
+    "type": "inject",
+    "z": "tab_nuvem",
+    "name": "a cada 30 s",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "30",
+    "crontab": "",
+    "once": true,
+    "onceDelay": "5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 170,
+    "y": 560,
+    "wires": [
+      [
+        "n_le_args"
+      ]
+    ]
+  },
+  {
+    "id": "n_le_args",
+    "type": "function",
+    "z": "tab_nuvem",
+    "name": "find: ultimos 60",
+    "func": "\n// argumentos do find: [filtro, opcoes]\nmsg.payload = [{}, { sort: { ts: -1 }, limit: 60, projection: { _id: 0, ts: 1, temperatura: 1 } }];\nreturn msg;\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 360,
+    "y": 560,
+    "wires": [
+      [
+        "n_mongo_le"
+      ]
+    ]
+  },
+  {
+    "id": "n_mongo_le",
+    "type": "mongodb4",
+    "z": "tab_nuvem",
+    "name": "le do Atlas (find)",
+    "clientNode": "mongo_atlas",
+    "mode": "collection",
+    "collection": "leituras",
+    "operation": "find",
+    "output": "toArray",
+    "maxTimeMS": "0",
+    "handleDocId": false,
+    "x": 560,
+    "y": 560,
+    "wires": [
+      [
+        "n_le_pontos"
+      ]
+    ]
+  },
+  {
+    "id": "n_le_pontos",
+    "type": "function",
+    "z": "tab_nuvem",
+    "name": "pontos do grafico",
+    "func": "\n// documentos (mais novo primeiro) -> pontos {x: data, y: temperatura}, em ordem crescente\nconst pts = (msg.payload || [])\n    .filter(d => d.ts && d.temperatura !== null)\n    .map(d => ({ x: new Date(d.ts).getTime(), y: d.temperatura }))\n    .reverse();\nnode.status({ fill: 'blue', shape: 'dot', text: pts.length + ' registros lidos' });\nreturn { payload: pts, action: 'replace' };\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 760,
+    "y": 560,
+    "wires": [
+      [
+        "ch_mongo"
+      ]
+    ]
+  },
+  {
+    "id": "g_nuvem",
+    "type": "ui-group",
+    "name": "Nuvem (MongoDB Atlas)",
+    "page": "ui_page",
+    "width": "6",
+    "height": "1",
+    "order": 3,
+    "showTitle": true,
+    "className": "",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "ch_mongo",
+    "type": "ui-chart",
+    "z": "tab_nuvem",
+    "group": "g_nuvem",
+    "name": "",
+    "label": "Temperatura (lida do MongoDB)",
+    "order": 1,
+    "chartType": "line",
+    "category": "temperatura",
+    "categoryType": "str",
+    "xAxisLabel": "",
+    "xAxisProperty": "x",
+    "xAxisPropertyType": "property",
+    "xAxisType": "time",
+    "xAxisFormat": "",
+    "xAxisFormatType": "auto",
+    "xmin": "",
+    "xmax": "",
+    "yAxisLabel": "°C",
+    "yAxisProperty": "y",
+    "yAxisPropertyType": "property",
+    "ymin": "",
+    "ymax": "",
+    "bins": 10,
+    "action": "replace",
+    "stackSeries": false,
+    "pointShape": "circle",
+    "pointRadius": 2,
+    "showLegend": false,
+    "removeOlder": 1,
+    "removeOlderUnit": "3600",
+    "removeOlderPoints": "",
+    "colors": [
+      "#0094ce",
+      "#ae1c1c",
+      "#ff7f0e",
+      "#2ca02c",
+      "#a347e1",
+      "#d62728",
+      "#ff9896",
+      "#9467bd",
+      "#c5b0d5"
+    ],
+    "textColor": [
+      "#666666"
+    ],
+    "textColorDefault": true,
+    "gridColor": [
+      "#e5e5e5"
+    ],
+    "gridColorDefault": true,
+    "width": 6,
+    "height": 4,
+    "className": "",
+    "interpolation": "linear",
+    "x": 960,
+    "y": 560,
+    "wires": [
+      []
+    ]
+  }
+]
